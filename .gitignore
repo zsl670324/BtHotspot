@@ -1,0 +1,13 @@
+*.iml
+.gradle/
+build/
+local.properties
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 签名文件与密码（绝不入库）
+keystore/
+*.jks
+*.keystore

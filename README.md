@@ -1,0 +1,94 @@
+# 自动化任务（BtHotspot）
+
+一款 Android 应用：**蓝牙连接指定设备后，自动帮你打开/关闭 Wi-Fi 热点**。
+
+专为「上车连车机、热点自动开」的场景打造——手机一锁屏扔兜里，靠近车辆后热点自动就绪，下车离开后自动关闭。**免 root**，锁屏下可用。
+
+> 实车验证：五菱缤果S + Moto XT2611-1（Android 17），锁屏状态下全链路自动执行成功。
+
+## 功能特性
+
+- **蓝牙触发**：监听指定已配对设备的连接 / 断开事件（`ACL_CONNECTED` / `ACL_DISCONNECTED`）
+- **延迟调度**：连接后延迟开启、断开后延迟关闭（0–120 秒，10 秒一档），防止信号抖动误触发
+- **双通道热点控制**：
+  - **Shizuku 通道（推荐）**：以 shell(uid 2000) 权限直接下发系统指令，锁屏下可靠生效
+  - **无障碍通道（兜底）**：通过无障碍服务模拟点击快捷设置磁贴，不依赖 Shizuku
+- **实时状态监控**：监听服务的存活状态在界面上实时展示；服务意外被杀后回到前台会自动拉起（自愈）
+- **操作记录**：本地记录服务启停、蓝牙事件、热点指令下发结果与具体错误码，问题可回溯
+- **界面**：Material You 动态取色 + [PrismalAGSL](https://github.com/styropyr0/PrismalAGSL) 液态玻璃（折射、可拖动的水滴底部导航），深浅色自适应，边到边显示
+
+## 工作原理
+
+```
+┌─────────────────────── 普通 App 层（无法直接控制系统热点） ───────────────────────┐
+│  BtHotspotService（前台服务，实时监控开关指示）                                   │
+│  ├─ BluetoothDeviceReceiver：监听 ACL_CONNECTED / ACL_DISCONNECTED               │
+│  ├─ 防抖 + 延迟调度（PendingAlarm，连接 X 秒后才真正下发指令）                    │
+│  └─ HotspotController：根据配置选择控制通道                                       │
+└──────────────┬───────────────────────────────────────────────────────────────────┘
+               │ ①Shizuku UserService（bindUserService）
+               │    该服务运行在 shell(uid 2000) 进程中
+               ▼
+┌─────────────────────── 提权层（uid 2000，无 root） ───────────────────────────────┐
+│  HotspotUserService                                                              │
+│  不走 TetheringManager 客户端（见下方「关键坑」），而是通过 HiddenApiBypass       │
+│  反射调用 ITetheringConnector.startTethering(...) 原始 binder 接口，              │
+│  调用方包名显式传 "com.android.shell"                                             │
+│  ② 兜底：无障碍服务模拟点击「热点」快捷磁贴                                       │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 关键坑：错误码 14（NO_CHANGE_TETHERING_PERMISSION）
+
+Android 的 `TetheringService` 会校验「调用方包名 ↔ binder 调用 uid」是否匹配。
+在 shell 进程里通过 `Context.getSystemService(TetheringManager::class)` 调用时，
+客户端库会从 Context 捕获调用包名——拿到的是 system context 的 `"android"`（uid 1000），
+与实际 binder uid 2000 不符，直接被系统拒绝（错误码 14）。
+
+**解法**（参考 [Tetherbug](https://github.com/xav-ie/Tetherbug) 项目）：
+绕开 `TetheringManager` 客户端封装，用 `HiddenApiBypass` 拿到 `ITetheringConnector`
+的原始 binder 直接调用，把 `"com.android.shell"` 显式写进 binder 参数。
+shell 持有 `TETHER_PRIVILEGED` 权限，校验即通过。
+
+## 环境要求
+
+- **系统**：Android 12（API 31）起可运行；Android 13+ 才有完整玻璃折射效果（低版本自动降级为模糊）
+- **Shizuku**：推荐安装 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可，之后长期生效；手机重启后需重新启动 Shizuku）
+- **构建**：Kotlin 2.2+、AGP 8.13+、JDK 17；`compileSdk = 36`（依赖库声明的 minCompileSdk=37 校验已在构建脚本中关闭，亲测可正常编译运行）
+
+## 构建
+
+```bash
+git clone https://github.com/zsl670324/BtHotspot.git
+cd BtHotspot
+gradle :app:assembleDebug    # 或用 Android Studio 打开
+```
+
+> 仓库不含签名文件。要出正式签名包，需自建 `keystore/bthotspot-release.jks` 并在同目录放
+> `keystore.properties`（`storePassword` / `keyAlias` / `keyPassword` 三项），该目录已被 .gitignore 排除；
+> 没有签名文件时 release 构建会自动回退 debug 签名。
+
+## 使用步骤
+
+1. 安装并打开 App，进入「监听」页，打开**自动监听**开关
+2. 选择控制方式：已装 Shizuku 就点「授权 Shizuku」并选 Shizuku 通道；否则选无障碍通道并开启对应无障碍服务
+3. 「设备」页选择触发设备（如你的车机蓝牙名）
+4. 「延迟」页按需调整连接后开启 / 断开后关闭的延迟
+5. 完成——之后锁屏状态下蓝牙连上即自动开热点，断开即自动关
+
+## 已知限制
+
+- 手机重启后 Shizuku 服务端会消失，需重新启动一次（App 内状态卡片可实时查看是否就绪）
+- 无障碍通道在锁屏下受限：锁屏界面的快捷设置磁贴不可点击，此时只有 Shizuku 通道可靠
+- 热点开/关依赖系统 Tethering 服务，个别 ROM 偶发 `DHCP server error` 属系统侧问题
+
+## 隐私
+
+App 不联网、不上传任何数据；蓝牙事件、设备名与操作记录全部仅保存在本机。
+
+## 致谢
+
+- [Tetherbug](https://github.com/xav-ie/Tetherbug) —— ITetheringConnector 直调方案的思路来源
+- [PairSpot](https://github.com/christian1297/PairSpot) —— 同场景项目，架构参考
+- [Shizuku](https://github.com/RikkaApps/Shizuku) —— 免 root 提权框架
+- [PrismalAGSL](https://github.com/styropyr0/PrismalAGSL) —— 液态玻璃 UI
