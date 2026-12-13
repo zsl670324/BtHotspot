@@ -6,6 +6,13 @@
 
 > 实车验证：五菱缤果S + Moto XT2611-1（Android 17），锁屏状态下全链路自动执行成功。
 
+## 下载安装
+
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.1.apk`（约 2.2 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v1.1.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.1/BtHotspot_v1.1.apk)
+- 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
+- 也可从源码自行构建，见下文「构建」
+
 ## 功能特性
 
 - **蓝牙触发**：监听指定已配对设备的连接 / 断开事件（`ACL_CONNECTED` / `ACL_DISCONNECTED`）
