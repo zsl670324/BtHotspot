@@ -313,6 +313,7 @@ private fun DelayPage(backdrop: PrismalBackdrop) {
     // 10 秒一档，最长 120 秒；加载旧值时也吸附到档位
     var on by remember { mutableFloatStateOf(Prefs.onDelay(ctx).toFloat().snapToStep()) }
     var off by remember { mutableFloatStateOf(Prefs.offDelay(ctx).toFloat().snapToStep()) }
+    var a2dp by remember { mutableFloatStateOf(Prefs.a2dpDelay(ctx).toFloat().snapToStep()) }
     Title("延迟执行", "0 秒表示立即执行，10 秒一档，最长 120 秒；服务运行中修改即时生效")
 
     Card(backdrop) {
@@ -338,6 +339,23 @@ private fun DelayPage(backdrop: PrismalBackdrop) {
             valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+    Card(backdrop) {
+        Text(if (a2dp.toInt() == 0) "音频自动切回本机：关" else "音频自动切回本机：${a2dp.toInt()} 秒", style = MaterialTheme.typography.titleMedium)
+        PrismalGlassSlider(
+            value = { a2dp },
+            onValueChange = { v ->
+                val s = v.snapToStep()
+                a2dp = s; Prefs.setA2dpDelay(ctx, s.toInt())
+            },
+            valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text("连接蓝牙后断开其媒体音频，播放位置切回「这部手机」（0 = 关闭；需 Shizuku）",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PrismalGlassButton(onClick = {
+            HotspotController.disconnectMediaAudio(ctx, Prefs.mac(ctx))
+        }, backdrop = backdrop, modifier = Modifier.fillMaxWidth()) { Text("测试切回本机") }
     }
 }
 

@@ -21,4 +21,6 @@ object Prefs {
     fun keywords(c: Context) = sp(c).getString("kw", "热点,hotspot,tethering") ?: ""
     fun setKeywords(c: Context, v: String) = sp(c).edit().putString("kw", v).apply()
     fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
+    fun a2dpDelay(c: Context) = sp(c).getInt("a2dpDelay", 0)          // 秒，0 = 关闭
+    fun setA2dpDelay(c: Context, v: Int) = sp(c).edit().putInt("a2dpDelay", v).apply()
 }

@@ -1,6 +1,9 @@
 package app.bthotspot
 
+import android.bluetooth.BluetoothDevice
 import android.os.Binder
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
@@ -84,5 +87,124 @@ class HotspotUserService : IHotspotService.Stub() {
     companion object {
         private const val CONNECTOR = "android.net.ITetheringConnector"
         private const val LISTENER = "android.net.IIntResultListener"
+
+        init {
+            // 类加载标记：文件出现 = 服务端加载的是新代码
+            try {
+                java.io.File("/data/local/tmp/bthotspot-classload.log").appendText(
+                    "HotspotUserService loaded at " + java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date()) + "\n")
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun dbg(msg: String) {
+        Log.w("HotspotUS", msg)
+        try {
+            java.io.File("/data/local/tmp/bthotspot-debug.log").appendText(
+                java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+                    + " " + msg + "\n")
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * 在 App 进程传来的 A2DP profile binder 上执行 disconnect。
+     * 本进程 uid 2000（shell），持有 BLUETOOTH_PRIVILEGED，调用身份自洽，
+     * 无需任何 AttributionSource——binder 事务的调用方身份由内核按发起进程标记。
+     */
+    override fun disconnectA2dp(device: BluetoothDevice, a2dpBinder: IBinder): Int {
+        if (device == null || a2dpBinder == null) return -1
+        dbg("disconnectA2dp enter dev=" + device.address)
+        var r = -1
+        val th = HandlerThread("bt-a2dp").apply { start() }
+        Handler(th.looper).post {
+            try { r = doDisconnectA2dp(device, a2dpBinder) }
+            catch (t: Throwable) { dbg("disconnectA2dp error: " + Log.getStackTraceString(t)); r = -1 }
+            finally { dbg("worker finished r=$r"); th.quitSafely() }
+        }
+        try { th.join(10_000) } catch (_: InterruptedException) {}
+        if (th.isAlive) { th.quitSafely(); dbg("disconnectA2dp timeout"); return -2 }
+        dbg("disconnectA2dp exit r=$r")
+        return r
+    }
+
+    private fun doDisconnectA2dp(device: BluetoothDevice, a2dpBinder: IBinder): Int = try {
+        HiddenApiBypass.addHiddenApiExemptions("")
+        val stub = Class.forName("android.bluetooth.IBluetoothA2dp\$Stub")
+        val svc = stub.getMethod("asInterface", IBinder::class.java).invoke(null, a2dpBinder)
+        dbg("A2dp proxy asInterface ok " + svc.javaClass.name)
+        dbg("iface methods: " + svc.javaClass.methods.joinToString(",") { it.name }.take(900))
+        // Android 17 的接口带 AttributionSource 参数：依次尝试 shell 自洽构造 与 null
+        val asCls = Class.forName("android.content.AttributionSource")
+        val shellAttr = try {
+            asCls.getConstructor(Int::class.javaPrimitiveType, String::class.java, String::class.java)
+                .newInstance(2000, "com.android.shell", null)
+        } catch (t: Throwable) { null }
+        val attrCandidates = listOf(shellAttr, null)
+        var r: Any? = null
+        var invoked = false
+        for (m in svc.javaClass.methods) {
+            if (!m.name.equals("disconnect", true) && !m.name.equals("disconnectSink", true)) continue
+            for (attr in attrCandidates) {
+                try {
+                    val args = ArrayList<Any?>()
+                    var bad = false
+                    for (pt in m.parameterTypes) {
+                        when {
+                            pt == BluetoothDevice::class.java -> args.add(device)
+                            pt.name == "android.content.AttributionSource" -> args.add(attr)
+                            pt == String::class.java -> args.add("com.android.shell")
+                            pt == Int::class.javaPrimitiveType -> args.add(0)
+                            pt == Boolean::class.javaPrimitiveType -> args.add(false)
+                            else -> { bad = true; break }
+                        }
+                    }
+                    if (bad) { dbg("skip " + m); break }
+                    dbg("try " + m + " attr=" + (if (attr == null) "null" else "shell"))
+                    r = m.invoke(svc, *args.toTypedArray())
+                    invoked = true
+                    break
+                } catch (t: Throwable) {
+                    val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+                    dbg("invoke " + m.name + " attr=" + (if (attr == null) "null" else "shell") + " fail: " + Log.getStackTraceString(cause))
+                }
+            }
+            if (invoked) break
+        }
+        if (!invoked) {
+            // 备选：setConnectionPolicy(device, STATE_DISCONNECTED) 同样是 privileged 接口
+            for (m in svc.javaClass.methods) {
+                if (!m.name.contains("setConnectionPolicy")) continue
+                for (attr in attrCandidates) {
+                    try {
+                        val args = ArrayList<Any?>()
+                        var bad = false
+                        for (pt in m.parameterTypes) {
+                            when {
+                                pt == BluetoothDevice::class.java -> args.add(device)
+                                pt == Int::class.javaPrimitiveType -> args.add(0)  // BluetoothProfile.STATE_DISCONNECTED
+                                pt.name == "android.content.AttributionSource" -> args.add(attr)
+                                pt == String::class.java -> args.add("com.android.shell")
+                                pt == Boolean::class.javaPrimitiveType -> args.add(false)
+                                else -> { bad = true; break }
+                            }
+                        }
+                        if (bad) { dbg("skip " + m); break }
+                        dbg("try " + m + " attr=" + (if (attr == null) "null" else "shell"))
+                        r = m.invoke(svc, *args.toTypedArray())
+                        invoked = true
+                        break
+                    } catch (t: Throwable) {
+                        val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t
+                        dbg("invoke " + m.name + " attr=" + (if (attr == null) "null" else "shell") + " fail: " + Log.getStackTraceString(cause))
+                    }
+                }
+                if (invoked) break
+            }
+        }
+        dbg("disconnect -> $r")
+        if (!invoked) -3 else if (r !is Boolean || r) 0 else -5
+    } catch (t: Throwable) {
+        dbg("doDisconnect error: " + Log.getStackTraceString(t))
+        -1
     }
 }

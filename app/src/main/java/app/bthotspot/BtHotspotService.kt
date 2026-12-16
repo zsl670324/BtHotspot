@@ -19,6 +19,7 @@ class BtHotspotService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val startTask = Runnable { HotspotController.set(this, true) }
     private val stopTask = Runnable { HotspotController.set(this, false) }
+    private val a2dpTask = Runnable { HotspotController.disconnectMediaAudio(this, Prefs.mac(this)) }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -30,12 +31,16 @@ class BtHotspotService : Service() {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     handler.removeCallbacks(stopTask)
                     handler.removeCallbacks(startTask)
-                    OpLog.log(c, "蓝牙已连接 " + Prefs.name(c) + (if (Prefs.onDelay(c) > 0) "，${Prefs.onDelay(c)} 秒后开启热点" else "，立即开启热点"))
+                    val a2dp = Prefs.a2dpDelay(c)
+                    OpLog.log(c, "蓝牙已连接 " + Prefs.name(c) + (if (Prefs.onDelay(c) > 0) "，${Prefs.onDelay(c)} 秒后开启热点" else "，立即开启热点")
+                        + (if (a2dp > 0) "；$a2dp 秒后音频切回本机" else ""))
                     handler.postDelayed(startTask, Prefs.onDelay(c) * 1000L)
+                    if (a2dp > 0) handler.postDelayed(a2dpTask, a2dp * 1000L)
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     handler.removeCallbacks(startTask)
                     handler.removeCallbacks(stopTask)
+                    handler.removeCallbacks(a2dpTask)
                     OpLog.log(c, "蓝牙已断开 " + Prefs.name(c) + (if (Prefs.offDelay(c) > 0) "，${Prefs.offDelay(c)} 秒后关闭热点" else "，立即关闭热点"))
                     handler.postDelayed(stopTask, Prefs.offDelay(c) * 1000L)
                 }

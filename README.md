@@ -8,15 +8,16 @@
 
 ## 下载安装
 
-- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.1.apk`（约 2.2 MB，Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v1.1.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.1/BtHotspot_v1.1.apk)
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.2.apk`（约 2.2 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v1.2.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.2/BtHotspot_v1.2.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 功能特性
 
 - **蓝牙触发**：监听指定已配对设备的连接 / 断开事件（`ACL_CONNECTED` / `ACL_DISCONNECTED`）
-- **延迟调度**：连接后延迟开启、断开后延迟关闭（0–120 秒，10 秒一档），防止信号抖动误触发
+- **延迟调度**：连接后延迟开启、断开后延迟关闭、连接后音频切回本机（0–120 秒，10 秒一档），防止信号抖动误触发
+- **音频切回手机（v1.2 新增）**：蓝牙连上车机 / 耳机后，到设定延迟自动断开其**媒体音频**通道（A2DP），播放位置自动切回「这部手机」——导航播报不再占用耳机 / 车机扬声器，通话音频不受影响
 - **双通道热点控制**：
   - **Shizuku 通道（推荐）**：以 shell(uid 2000) 权限直接下发系统指令，锁屏下可靠生效
   - **无障碍通道（兜底）**：通过无障碍服务模拟点击快捷设置磁贴，不依赖 Shizuku
@@ -57,6 +58,20 @@ Android 的 `TetheringService` 会校验「调用方包名 ↔ binder 调用 uid
 的原始 binder 直接调用，把 `"com.android.shell"` 显式写进 binder 参数。
 shell 持有 `TETHER_PRIVILEGED` 权限，校验即通过。
 
+### 关键坑：A2DP 断开（音频切回本机）
+
+断开某设备的媒体音频需要 `BLUETOOTH_PRIVILEGED` 权限，普通 App 无此权限，但 shell(uid 2000) 有。
+难点在于拿到 A2DP 的底层 binder：
+
+1. **App 侧取 binder**：Android 17 的 `BluetoothA2dp` 代理对象既不实现 `IInterface`，
+   实例字段里也没有可反射拿到的 binder。解法是绕过封装类，直接向 `IBluetoothManager`
+   注册自己的 `IBluetoothProfileServiceConnection` 回调——系统会把 `IBluetoothA2dp`
+   的原始 binder 通过 `onProfileServiceConnected` 主动交给调用方（框架 `getProfileProxy` 内部即此路径）。
+2. **shell 侧执行**：binder 事务的调用身份由内核按发起进程标记，App 侧拿到的 binder 传给
+   shell 进程后调用 `disconnect`，以 uid 2000 身份通过 `BLUETOOTH_PRIVILEGED` 校验。
+   Android 17 的接口签名带 `AttributionSource` 参数，需构造与 shell 进程自洽的
+   `AttributionSource(2000, "com.android.shell")`。
+
 ## 环境要求
 
 - **系统**：Android 12（API 31）起可运行；Android 13+ 才有完整玻璃折射效果（低版本自动降级为模糊）
@@ -80,8 +95,8 @@ gradle :app:assembleDebug    # 或用 Android Studio 打开
 1. 安装并打开 App，进入「监听」页，打开**自动监听**开关
 2. 选择控制方式：已装 Shizuku 就点「授权 Shizuku」并选 Shizuku 通道；否则选无障碍通道并开启对应无障碍服务
 3. 「设备」页选择触发设备（如你的车机蓝牙名）
-4. 「延迟」页按需调整连接后开启 / 断开后关闭的延迟
-5. 完成——之后锁屏状态下蓝牙连上即自动开热点，断开即自动关
+4. 「延迟」页按需调整连接后开启 / 断开后关闭 / 音频切回本机的延迟
+5. 完成——之后锁屏状态下蓝牙连上即自动开热点，断开即自动关；若配置了音频切回，连接后到点自动把媒体音频切回手机
 
 ## 已知限制
 
