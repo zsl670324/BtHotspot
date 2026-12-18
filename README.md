@@ -8,12 +8,17 @@
 
 ## 下载安装
 
-- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.7.apk`（约 2.2 MB，Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v1.7.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.7/BtHotspot_v1.7.apk)
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.8.apk`（约 2.7 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v1.8.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.8/BtHotspot_v1.8.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v1.8
+- 全新应用图标：蓝色蓝牙信号自适应图标（支持圆角 / 圆形遮罩与单色主题图标层）
+- 「关于」页新增**检查更新**按钮：自动对比 GitHub 最新 Release 与本机版本，发现新版本直接给出下载指引（仅访问 GitHub API，不上传任何数据）
+- UI 细节与深浅色适配微调
 
 ### v1.7
 - 修复：热点已开启时再次开启会提示「系统错误 18」，现改为先查询热点状态、已开启直接跳过，并在错误码兜底时给出友好提示
@@ -35,6 +40,7 @@
   - **Shizuku 通道（推荐）**：以 shell(uid 2000) 权限直接下发系统指令，锁屏下可靠生效
   - **无障碍通道（兜底）**：通过无障碍服务模拟点击快捷设置磁贴，不依赖 Shizuku
 - **实时状态监控**：监听服务的存活状态在界面上实时展示；服务意外被杀后回到前台会自动拉起（自愈）
+- **检查更新**：关于页一键对比 GitHub 最新 Release，发现新版本直接给出下载指引
 - **操作记录**：本地记录服务启停、蓝牙事件、热点指令下发结果与具体错误码，按成功 / 警告 / 失败着色，记录框内可滑动查看
 - **界面**：Material You 动态取色 + [PrismalAGSL](https://github.com/styropyr0/PrismalAGSL) 液态玻璃（折射、可拖动的水滴底部导航），深浅色自适应，边到边显示
 

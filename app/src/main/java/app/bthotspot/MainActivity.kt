@@ -49,6 +49,7 @@ import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import rikka.shizuku.Shizuku
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 // ───────────── 统一设计规格（Design Tokens） ─────────────
 private val PagePadding = 18.dp      // 页面左右边距
@@ -508,6 +509,10 @@ private fun AboutPage(backdrop: PrismalBackdrop) {
     val warn = MaterialTheme.colorScheme.error
     Title("关于", "蓝牙热点自动化工具 · © 2026 迷失的小狼")
 
+    var updateMsg by remember { mutableStateOf("") }        // 检查更新结果提示
+    var checking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
     Card(backdrop) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -528,6 +533,30 @@ private fun AboutPage(backdrop: PrismalBackdrop) {
         Text("蓝牙连接指定设备后自动开启 Wi-Fi 热点，锁屏可用；可选择性把媒体音频切回本机。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp))
+        if (updateMsg.isNotEmpty()) {
+            Text(updateMsg, style = MaterialTheme.typography.bodySmall,
+                color = if (updateMsg.contains("新版本")) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(BtnGap)) {
+            ActionButton(
+                if (checking) "检查中…" else "检查更新", backdrop, Modifier.weight(1f)
+            ) {
+                if (checking) return@ActionButton
+                checking = true; updateMsg = ""
+                scope.launch {
+                    updateMsg = checkUpdate()
+                    checking = false
+                }
+            }
+            ActionButton("项目主页", backdrop, Modifier.weight(1f)) {
+                ctx.startActivity(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/zsl670324/BtHotspot"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
     }
 
     Card(backdrop) {
@@ -547,16 +576,48 @@ private fun AboutPage(backdrop: PrismalBackdrop) {
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("· 勿作为行车导航等关键场景的唯一网络保障；手机重启后需重新启动 Shizuku。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("· 不联网、不上传数据；仅供个人学习交流，请遵守当地法律法规与运营商条款。",
+        Text("· 不上传任何数据；检查更新时仅访问 GitHub；仅供个人学习交流，请遵守当地法律法规与运营商条款。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
 
-    ActionButton("打开项目主页", backdrop, Modifier.fillMaxWidth()) {
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/zsl670324/BtHotspot"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+/**
+ * 对接 GitHub latest release 检查更新：比较远端 tag 与本机 versionName。
+ * 有新版本时返回带下载页链接的提示；网络失败或解析失败均返回友好提示。
+ */
+private suspend fun checkUpdate(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    try {
+        val url = java.net.URL("https://api.github.com/repos/zsl670324/BtHotspot/releases/latest")
+        val conn = url.openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 8000; conn.readTimeout = 8000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "BtHotspot-app")
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val obj = org.json.JSONObject(body)
+        val tag = obj.optString("tag_name", "").removePrefix("v")
+        val notes = obj.optString("body", "").take(160)
+        if (tag.isEmpty()) return@withContext "未获取到版本信息，请稍后重试"
+        if (compareVersion(tag, BuildConfig.VERSION_NAME) > 0) {
+            "发现新版本 v$tag！请到 GitHub Releases 页面下载安装" +
+                (if (notes.isNotEmpty()) "\n更新说明：$notes…" else "")
+        } else {
+            "已是最新版本（v" + BuildConfig.VERSION_NAME + "）"
+        }
+    } catch (t: Throwable) {
+        "检查更新失败：网络不可用或无法访问 GitHub"
     }
+}
+
+/** 逐段比较 x.y.z 版本号；大于返回 1，等于返回 0，小于返回 -1 */
+private fun compareVersion(a: String, b: String): Int {
+    val pa = a.split(".").map { it.trim().toIntOrNull() ?: 0 }
+    val pb = b.split(".").map { it.trim().toIntOrNull() ?: 0 }
+    for (i in 0 until maxOf(pa.size, pb.size)) {
+        val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }
+        if (x != y) return if (x > y) 1 else -1
+    }
+    return 0
 }
 
 /** 关于页的信息行：左标签右值 */
