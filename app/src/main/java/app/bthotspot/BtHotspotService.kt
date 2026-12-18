@@ -18,7 +18,6 @@ class BtHotspotService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val startTask = Runnable { HotspotController.set(this, true) }
-    private val stopTask = Runnable { HotspotController.set(this, false) }
     private val a2dpTask = Runnable { HotspotController.disconnectMediaAudio(this, Prefs.mac(this)) }
 
     private val receiver = object : BroadcastReceiver() {
@@ -29,7 +28,6 @@ class BtHotspotService : Service() {
             // 新事件到来时取消相反方向的待执行任务（防抖）
             when (i.action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    handler.removeCallbacks(stopTask)
                     handler.removeCallbacks(startTask)
                     val a2dp = Prefs.a2dpDelay(c)
                     OpLog.log(c, "蓝牙已连接 " + Prefs.name(c) + (if (Prefs.onDelay(c) > 0) "，${Prefs.onDelay(c)} 秒后开启热点" else "，立即开启热点")
@@ -39,10 +37,9 @@ class BtHotspotService : Service() {
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     handler.removeCallbacks(startTask)
-                    handler.removeCallbacks(stopTask)
                     handler.removeCallbacks(a2dpTask)
-                    OpLog.log(c, "蓝牙已断开 " + Prefs.name(c) + (if (Prefs.offDelay(c) > 0) "，${Prefs.offDelay(c)} 秒后关闭热点" else "，立即关闭热点"))
-                    handler.postDelayed(stopTask, Prefs.offDelay(c) * 1000L)
+                    // 自动关闭热点功能已屏蔽：断开蓝牙不再关闭热点，仅记录事件
+                    OpLog.log(c, "蓝牙已断开 " + Prefs.name(c) + "（自动关闭热点已屏蔽，热点保持开启）")
                 }
             }
         }
