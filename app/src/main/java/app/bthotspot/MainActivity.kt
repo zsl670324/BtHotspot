@@ -14,33 +14,67 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.PrismalGlassSurface
 import com.styropyr0.prismal.components.*
 import com.styropyr0.prismal.shapes.PrismalRoundedRectangle
-import com.styropyr0.prismal.PrismalBackdrop
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import rikka.shizuku.Shizuku
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+// ───────────── 统一设计规格（Design Tokens） ─────────────
+private val PagePadding = 18.dp      // 页面左右边距
+private val CardGap = 13.dp          // 卡片间距
+private val CardRadius = 26.dp       // 卡片圆角
+private val CardPadding = 17.dp      // 卡片内部边距
+private val BtnHeight = 42.dp        // 主按钮最小高度
+private val BtnGap = 10.dp           // 并排按钮间距
+private val DotSize = 8.dp           // 状态指示点
+
+/** 成功 / 警告 / 失败的语义色（深浅模式各自适配） */
+@Composable
+private fun okColor() = if (isSystemInDarkTheme()) Color(0xFF4ADE80) else Color(0xFF1B8F3A)
+@Composable
+private fun warnColor() = if (isSystemInDarkTheme()) Color(0xFFFBBF24) else Color(0xFFB26A00)
+@Composable
+private fun failColor() = MaterialTheme.colorScheme.error
+
+/** 按日志正文语义返回状态色，仅用于行首圆点，正文保持主文字色以确保可读性 */
+@Composable
+private fun logStateColor(text: String): Color = when {
+    listOf("失败", "错误", "拒绝", "异常", "不可用").any { text.contains(it) } -> failColor()
+    listOf("成功", "已连接", "已断开").any { text.contains(it) } -> okColor()
+    listOf("跳过", "屏蔽", "未就绪", "正在", "警告").any { text.contains(it) } -> warnColor()
+    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
@@ -74,17 +108,17 @@ fun Root() {
     Box(Modifier.fillMaxSize()) {
         GlassBackground(Modifier.fillMaxSize().prismalGlassLayer(backdrop))
 
+        // 页面固定为可用高度，不整体滚动；底部预留导航栏空间避免遮挡
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .statusBarsPadding().padding(horizontal = 20.dp)
-                .padding(top = 24.dp, bottom = 140.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            Modifier.fillMaxSize()
+                .statusBarsPadding().padding(horizontal = PagePadding)
+                .padding(top = 10.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(CardGap)
         ) {
             when (tab) {
                 0 -> HomePage(backdrop)
-                1 -> DevicePage(backdrop)
-                2 -> DelayPage(backdrop)
-                else -> LogPage(backdrop)
+                1 -> SettingsPage(backdrop)
+                else -> AboutPage(backdrop)
             }
         }
 
@@ -92,14 +126,13 @@ fun Root() {
             selectedTabIndex = { tab },
             onTabSelected = { tab = it },
             backdrop = backdrop,
-            tabsCount = 4,
+            tabsCount = 3,
             modifier = Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(horizontal = 28.dp, vertical = 12.dp)
+                .navigationBarsPadding().padding(horizontal = 40.dp, vertical = 8.dp)
         ) {
             TabItem(0, Icons.Filled.Home, "监听") { tab = 0 }
-            TabItem(1, Icons.AutoMirrored.Filled.List, "设备") { tab = 1 }
-            TabItem(2, Icons.Filled.Settings, "延迟") { tab = 2 }
-            TabItem(3, Icons.AutoMirrored.Filled.List, "记录") { tab = 3 }
+            TabItem(1, Icons.Filled.Settings, "设置") { tab = 1 }
+            TabItem(2, Icons.Filled.Info, "关于") { tab = 2 }
         }
     }
 }
@@ -110,39 +143,64 @@ private fun RowScope.TabItem(index: Int, icon: ImageVector, label: String, onCli
     val selected = LocalPrismalBottomTabHighlightedIndex.current() == index
     val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     PrismalGlassBottomTab(onClick = onClick) {
-        Icon(icon, contentDescription = label, tint = color)
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
         Text(label, color = color, style = MaterialTheme.typography.labelSmall)
     }
 }
 
+/** 页面标题：缩小字号、压缩高度，与副标题形成层级 */
 @Composable
 private fun Title(text: String, sub: String? = null) {
-    Column(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
-        Text(text, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.padding(start = 2.dp)) {
+        Text(text, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        if (sub != null) Text(
+            sub, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 1.dp)
+        )
     }
 }
 
 @Composable
 private fun Card(backdrop: PrismalBackdrop, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
-                 tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+                 tint: Color = Color.Unspecified,
                  content: @Composable ColumnScope.() -> Unit) {
     PrismalGlassSurface(
         backdrop = backdrop,
-        shape = { PrismalRoundedRectangle(28.dp) },   // M3 Expressive 偏好大圆角
+        shape = { PrismalRoundedRectangle(CardRadius) },
         onClick = onClick,
         tint = tint,
         tintAlpha = 0.22f,
         blurRadius = 8.dp,
         modifier = modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        Column(
+            Modifier.padding(CardPadding),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            content = content
+        )
     }
 }
 
-// ───────────── 页面 1：监听开关 + 控制方式 ─────────────
+/** 小型状态指示灯 */
 @Composable
-private fun HomePage(backdrop: PrismalBackdrop) {
+private fun StatusDot(color: Color) {
+    Box(Modifier.size(DotSize).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+}
+
+/** 统一高度、轻量化的玻璃按钮 */
+@Composable
+private fun ActionButton(text: String, backdrop: PrismalBackdrop, modifier: Modifier = Modifier,
+                         onClick: () -> Unit) {
+    PrismalGlassButton(onClick = onClick, backdrop = backdrop,
+        modifier = modifier.heightIn(min = BtnHeight)) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+// ───────────── 页面 1：监听开关 + 控制方式 + 操作记录 ─────────────
+@Composable
+private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
     val ctx = LocalContext.current
     var running by remember { mutableStateOf(Prefs.enabled(ctx)) }
     var backend by remember { mutableIntStateOf(Prefs.backend(ctx)) }   // 0 Shizuku，1 无障碍
@@ -152,6 +210,9 @@ private fun HomePage(backdrop: PrismalBackdrop) {
     val shizukuOk = remember(tick) { HotspotController.shizukuReady() }
     val a11yOk = remember(tick) { HotspotController.a11yReady() }
     val mac = Prefs.mac(ctx)
+    // 内嵌操作记录：留住最近 100 条，随服务/蓝牙事件刷新
+    val logs = remember(tick) { OpLog.read(ctx) }
+    val listState = rememberLazyListState()
 
     val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
@@ -166,15 +227,18 @@ private fun HomePage(backdrop: PrismalBackdrop) {
         }
     }
 
-    Title("蓝牙 · 热点", "连上蓝牙自动开热点，断开自动关闭")
+    Title("蓝牙 · 热点", "连上蓝牙自动开启 Wi-Fi 热点")
 
+    // ── 自动监听：开关在右上，目标紧随标题，状态在底部 ──
     Card(backdrop) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("自动监听", style = MaterialTheme.typography.titleLarge)
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("自动监听", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (mac.isBlank()) "请先到「设备」页选择蓝牙设备" else "目标：" + Prefs.name(ctx),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (mac.isBlank()) "请先到「设置」页选择蓝牙设备" else "目标：" + Prefs.name(ctx),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             PrismalGlassToggle(
@@ -189,135 +253,215 @@ private fun HomePage(backdrop: PrismalBackdrop) {
                 backdrop = backdrop
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val dotColor = if (svcRunning) androidx.compose.ui.graphics.Color(0xFF2ECC71)
-                           else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            Box(
-                Modifier.size(8.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(dotColor)
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+            StatusDot(if (svcRunning) okColor() else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             Spacer(Modifier.width(6.dp))
             Text(
                 if (svcRunning) "服务运行中 · 蓝牙监听已生效" else "服务未运行",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (svcRunning) okColor() else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 
+    // ── 控制方式：分段控件 + 授权状态 + 轻量按钮 ──
     Card(backdrop) {
-        Text("控制方式", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
+        Text("控制方式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         PrismalSegmentedControl(
             labels = listOf("Shizuku", "无障碍点击"),
             selectedIndex = backend,
             onSelected = { backend = it; Prefs.setBackend(ctx, it) },
             backdrop = backdrop
         )
-    }
 
-    if (backend == 0) {
-        Card(backdrop) {
-            Text("Shizuku", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (shizukuOk) "已授权，可以直接控制热点" else "未就绪：请先启动 Shizuku 并授权",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (backend == 0) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                StatusDot(if (shizukuOk) okColor() else warnColor())
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (shizukuOk) "已授权，可直接控制热点" else "未就绪：请先启动 Shizuku 并授权",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (shizukuOk) okColor() else warnColor()
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             if (!shizukuOk) {
-                Spacer(Modifier.height(6.dp))
                 PrismalGlassButton(
                     onClick = { if (Shizuku.pingBinder()) Shizuku.requestPermission(0); tick++ },
-                    backdrop = backdrop, tint = MaterialTheme.colorScheme.primary, tintAlpha = 0.35f
+                    backdrop = backdrop, tint = MaterialTheme.colorScheme.primary, tintAlpha = 0.35f,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = BtnHeight)
                 ) { Text("授权 Shizuku", color = MaterialTheme.colorScheme.onPrimaryContainer) }
             } else {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrismalGlassButton(onClick = { HotspotController.set(ctx, true) }, backdrop = backdrop,
-                        modifier = Modifier.weight(1f)) { Text("测试开启") }
-                    PrismalGlassButton(onClick = { HotspotController.set(ctx, false) }, backdrop = backdrop,
-                        modifier = Modifier.weight(1f)) { Text("测试关闭") }
+                Row(horizontalArrangement = Arrangement.spacedBy(BtnGap)) {
+                    ActionButton("开启", backdrop, Modifier.weight(1f)) { HotspotController.set(ctx, true) }
+                    ActionButton("关闭", backdrop, Modifier.weight(1f)) { HotspotController.set(ctx, false) }
                 }
             }
-        }
-    } else {
-        Card(backdrop) {
-            Text("无障碍服务", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (a11yOk) "已开启：将自动点击快捷设置里的热点磁贴"
-                else "未开启：到系统设置里启用「蓝牙热点（点击磁贴）」",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                StatusDot(if (a11yOk) okColor() else warnColor())
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (a11yOk) "无障碍服务已开启，可自动点击热点磁贴"
+                    else "无障碍服务未开启，请到系统设置启用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (a11yOk) okColor() else warnColor()
+                )
+            }
             if (!a11yOk) {
-                Spacer(Modifier.height(6.dp))
                 PrismalGlassButton(
                     onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                    backdrop = backdrop, tint = MaterialTheme.colorScheme.primary, tintAlpha = 0.35f
+                    backdrop = backdrop, tint = MaterialTheme.colorScheme.primary, tintAlpha = 0.35f,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = BtnHeight)
                 ) { Text("打开无障碍设置", color = MaterialTheme.colorScheme.onPrimaryContainer) }
                 Text(
                     "若开关是灰色的：应用信息 → 右上角菜单 → 允许受限制的设置",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-
-        Card(backdrop) {
-            Text("热点磁贴", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "请把「热点」磁贴放在快捷设置第一页。名称不同可修改关键字。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             OutlinedTextField(
                 value = keywords,
                 onValueChange = { keywords = it; Prefs.setKeywords(ctx, it) },
-                label = { Text("磁贴名称关键字，逗号分隔") },
+                label = { Text("热点磁贴关键字，逗号分隔", style = MaterialTheme.typography.bodySmall) },
+                textStyle = MaterialTheme.typography.bodySmall,
                 singleLine = true,
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrismalGlassButton(onClick = { HotspotController.set(ctx, true) }, backdrop = backdrop,
-                    modifier = Modifier.weight(1f)) { Text("测试开启") }
-                PrismalGlassButton(onClick = { HotspotController.set(ctx, false) }, backdrop = backdrop,
-                    modifier = Modifier.weight(1f)) { Text("测试关闭") }
+            Row(horizontalArrangement = Arrangement.spacedBy(BtnGap)) {
+                ActionButton("开启", backdrop, Modifier.weight(1f)) { HotspotController.set(ctx, true) }
+                ActionButton("关闭", backdrop, Modifier.weight(1f)) { HotspotController.set(ctx, false) }
+            }
+        }
+    }
+
+    // ── 操作记录：填满剩余高度，框内独立滑动 ──
+    PrismalGlassSurface(
+        backdrop = backdrop,
+        shape = { PrismalRoundedRectangle(CardRadius) },
+        tint = Color.Unspecified,
+        tintAlpha = 0.22f,
+        blurRadius = 8.dp,
+        modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 120.dp)
+    ) {
+        Column(Modifier.fillMaxSize().padding(CardPadding)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("操作记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("最近 100 条 · 框内可上下滑动", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (logs.isNotEmpty()) {
+                    PrismalGlassButton(
+                        onClick = { OpLog.clear(ctx); tick++ },
+                        backdrop = backdrop, tint = MaterialTheme.colorScheme.error, tintAlpha = 0.16f,
+                        modifier = Modifier.heightIn(min = 32.dp)
+                    ) { Text("清空", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            if (logs.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text("暂无记录", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                // 不主动滚动：新日志插入不打断用户阅读历史
+                LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)) {
+                    items(logs.size) { i ->
+                        val e = logs[i]
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                            Box(Modifier.padding(top = 5.dp)) { StatusDot(logStateColor(e.text)) }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                e.time, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(62.dp).padding(top = 1.dp),
+                                maxLines = 1
+                            )
+                            Text(e.text, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-// ───────────── 页面 2：选择设备 ─────────────
+// ───────────── 页面 2：设置（触发设备 + 延迟） ─────────────
 @Composable
-private fun DevicePage(backdrop: PrismalBackdrop) {
+private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
     val ctx = LocalContext.current
     var devices by remember { mutableStateOf(bonded(ctx)) }
     var mac by remember { mutableStateOf(Prefs.mac(ctx)) }
-    Title("蓝牙设备", "从已配对设备中选择一个")
-
-    if (devices.isEmpty()) Card(backdrop) { Text("没有已配对设备，或尚未授予蓝牙权限") }
-    devices.forEach { (n, a) ->
-        val sel = a == mac
-        Card(backdrop, onClick = { Prefs.setDevice(ctx, a, n); mac = a },
-            tint = if (sel) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified) {
-            Text(n, style = MaterialTheme.typography.titleMedium)
-            Text(a, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-// ───────────── 页面 3：延迟 ─────────────
-@Composable
-private fun DelayPage(backdrop: PrismalBackdrop) {
-    val ctx = LocalContext.current
     // 10 秒一档，最长 120 秒；加载旧值时也吸附到档位
     var on by remember { mutableFloatStateOf(Prefs.onDelay(ctx).toFloat().snapToStep()) }
-    var off by remember { mutableFloatStateOf(Prefs.offDelay(ctx).toFloat().snapToStep()) }
     var a2dp by remember { mutableFloatStateOf(Prefs.a2dpDelay(ctx).toFloat().snapToStep()) }
-    Title("延迟执行", "0 秒表示立即执行，10 秒一档，最长 120 秒；服务运行中修改即时生效")
+    Title("设置", "触发设备与延迟参数")
+
+    // 设备卡高度随设备数量自适应：内容少时收缩，多时限制最大高度并在框内滚动
+    PrismalGlassSurface(
+        backdrop = backdrop,
+        shape = { PrismalRoundedRectangle(CardRadius) },
+        tint = Color.Unspecified,
+        tintAlpha = 0.22f,
+        blurRadius = 8.dp,
+        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 316.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(CardPadding)) {
+            Text("触发设备", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (mac.isBlank()) "从已配对设备中选择一个" else "当前目标：" + Prefs.name(ctx),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (devices.isEmpty()) {
+                Text("没有已配对设备，或尚未授予蓝牙权限",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 10.dp))
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 232.dp)
+                        .verticalScroll(rememberScrollState()).padding(top = 4.dp)
+                ) {
+                    devices.forEach { (n, a) ->
+                        val sel = a == mac
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .clickable { Prefs.setDevice(ctx, a, n); mac = a }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                Text(
+                                    n, style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(a, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            if (sel) Icon(
+                                Icons.Filled.Check, contentDescription = "已选中",
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     Card(backdrop) {
-        Text("连接后延迟开启：${on.toInt()} 秒", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("连接后延迟开启", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("${on.toInt()} 秒", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
         PrismalGlassSlider(
             value = { on },
             onValueChange = { v ->
@@ -327,21 +471,18 @@ private fun DelayPage(backdrop: PrismalBackdrop) {
             valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
             modifier = Modifier.fillMaxWidth()
         )
+        Text("蓝牙连接后延迟多久开启热点（0 = 立即）",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Card(backdrop) {
-        Text("断开后延迟关闭：${off.toInt()} 秒", style = MaterialTheme.typography.titleMedium)
-        PrismalGlassSlider(
-            value = { off },
-            onValueChange = { v ->
-                val s = v.snapToStep()
-                off = s; Prefs.setOffDelay(ctx, s.toInt())
-            },
-            valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-    Card(backdrop) {
-        Text(if (a2dp.toInt() == 0) "音频自动切回本机：关" else "音频自动切回本机：${a2dp.toInt()} 秒", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("音频自动切回本机", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (a2dp.toInt() == 0) "关" else "${a2dp.toInt()} 秒",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (a2dp.toInt() == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold)
+        }
         PrismalGlassSlider(
             value = { a2dp },
             onValueChange = { v ->
@@ -351,11 +492,8 @@ private fun DelayPage(backdrop: PrismalBackdrop) {
             valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
             modifier = Modifier.fillMaxWidth()
         )
-        Text("连接蓝牙后断开其媒体音频，播放位置切回「这部手机」（0 = 关闭；需 Shizuku）",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        PrismalGlassButton(onClick = {
-            HotspotController.disconnectMediaAudio(ctx, Prefs.mac(ctx))
-        }, backdrop = backdrop, modifier = Modifier.fillMaxWidth()) { Text("测试切回本机") }
+        Text("连接后断开媒体音频，播放切回本机（需 Shizuku）",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -363,35 +501,71 @@ private fun DelayPage(backdrop: PrismalBackdrop) {
 private fun Float.snapToStep(): Float =
     (((this / 10f).roundToInt() * 10).coerceIn(0, 120)).toFloat()
 
-// ───────────── 页面 4：操作记录 ─────────────
+// ───────────── 页面 3：关于 ─────────────
 @Composable
-private fun LogPage(backdrop: PrismalBackdrop) {
+private fun AboutPage(backdrop: PrismalBackdrop) {
     val ctx = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }   // 从其他页面/后台回来时刷新
-    val logs = remember(tick) { OpLog.read(ctx) }
+    val warn = MaterialTheme.colorScheme.error
+    Title("关于", "蓝牙热点自动化工具 · © 2026 迷失的小狼")
 
-    Title("操作记录", "最多保留 100 条：服务、蓝牙事件与热点指令")
-
-    if (logs.isEmpty()) {
-        Card(backdrop) { Text("暂无记录", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    } else {
-        Card(backdrop) {
-            logs.forEach { e ->
-                Row(Modifier.padding(vertical = 4.dp)) {
-                    Text(
-                        e.time, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(e.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                }
+    Card(backdrop) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Phone, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("自动化任务", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("版本 " + BuildConfig.VERSION_NAME + "（" + BuildConfig.VERSION_CODE + "）",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        PrismalGlassButton(
-            onClick = { OpLog.clear(ctx); tick++ },
-            backdrop = backdrop, tint = MaterialTheme.colorScheme.error, tintAlpha = 0.25f
-        ) { Text("清空记录", color = MaterialTheme.colorScheme.error) }
+        Text("蓝牙连接指定设备后自动开启 Wi-Fi 热点，锁屏可用；可选择性把媒体音频切回本机。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp))
+    }
+
+    Card(backdrop) {
+        Text("作者与项目", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        AboutRow("作者", "迷失的小狼")
+        AboutRow("提权方式", "Shizuku（免 root）")
+        AboutRow("项目地址", "zsl670324/BtHotspot")
+    }
+
+    Card(backdrop, tint = warn) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = warn, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("使用警告", style = MaterialTheme.typography.titleMedium, color = warn, fontWeight = FontWeight.SemiBold)
+        }
+        Text("· 通过 Shizuku 调用系统非公开接口开关热点，不同 ROM 可能拒绝或行为不一致，风险自负。",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("· 勿作为行车导航等关键场景的唯一网络保障；手机重启后需重新启动 Shizuku。",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("· 不联网、不上传数据；仅供个人学习交流，请遵守当地法律法规与运营商条款。",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    ActionButton("打开项目主页", backdrop, Modifier.fillMaxWidth()) {
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/zsl670324/BtHotspot"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
+/** 关于页的信息行：左标签右值 */
+@Composable
+private fun AboutRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(80.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
     }
 }
