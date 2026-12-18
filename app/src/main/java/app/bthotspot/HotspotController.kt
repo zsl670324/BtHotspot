@@ -19,13 +19,13 @@ import java.util.concurrent.TimeUnit
 object HotspotController {
     private var svc: IHotspotService? = null
     private var appCtx: Context? = null
-    // 挂起队列：Boolean（热点开关）或 DisconnectOp（音频切回本机）
+    // 挂起队列：HotspotOp（热点开关）或 DisconnectOp（音频切回本机）
     private val queue: MutableList<Any> = Collections.synchronizedList(mutableListOf())
 
     private val args by lazy {
         Shizuku.UserServiceArgs(ComponentName(BuildConfig.APPLICATION_ID, HotspotUserService::class.java.name))
             // key 变更才能摆脱服务端旧记录（源码：record 存活时 version bump 无效）
-            .processNameSuffix("hotspot7").daemon(false).version(11)
+            .processNameSuffix("hotspot10").daemon(false).version(14)
     }
 
     private val conn = object : ServiceConnection {
@@ -57,7 +57,7 @@ object HotspotController {
             HotspotA11yService.instance?.setHotspot(on); return
         }
         if (!shizukuReady()) { OpLog.log(ctx, "热点指令失败：Shizuku 未就绪"); return }
-        if (!submit(on)) {
+        if (!submit(HotspotOp(on))) {
             OpLog.log(ctx, "正在连接 Shizuku 服务…")
             Shizuku.bindUserService(args, conn)
         }
@@ -159,6 +159,8 @@ object HotspotController {
     }
 
     private class DisconnectOp(val device: BluetoothDevice, val a2dpBinder: IBinder)
+
+    private class HotspotOp(val on: Boolean)
 
     /** 诊断：打印代理对象继承链上全部非静态字段（名、类型、值类型） */
     private fun dumpFields(proxy: Any) {
@@ -268,12 +270,18 @@ object HotspotController {
     private fun exec(op: Any, s: IHotspotService) {
         val ctx = appCtx ?: return
         when (op) {
-            is Boolean -> {
-                val code = s.setHotspot(op)
-                val verb = if (op) "开启" else "关闭"
+            is HotspotOp -> {
+                // 已开启时不再重复下发开启指令，避免系统返回错误 18
+                if (op.on && s.hotspotEnabled() == 1) {
+                    OpLog.log(ctx, "热点已处于开启状态，无需重复开启")
+                    return
+                }
+                val code = s.setHotspot(op.on)
+                val verb = if (op.on) "开启" else "关闭"
                 OpLog.log(ctx, when (code) {
                     0 -> "热点$verb 成功（Shizuku）"
                     14 -> "热点$verb 失败：权限校验未通过(14)"
+                    18 -> "热点已是开启状态，无需重复开启"
                     -1 -> "热点$verb 失败：调用异常(-1)，详见 logcat"
                     -2 -> "热点$verb 失败：系统无响应(-2)"
                     else -> "热点$verb 失败：系统错误码 $code"
