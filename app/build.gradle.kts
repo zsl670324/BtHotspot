@@ -20,8 +20,8 @@ android {
         applicationId = "app.bthotspot"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.2"
+        versionCode = 17
+        versionName = "1.7"
     }
     buildFeatures { compose = true; aidl = true; buildConfig = true }
     signingConfigs {
