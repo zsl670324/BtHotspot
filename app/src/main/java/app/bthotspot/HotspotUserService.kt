@@ -54,6 +54,79 @@ class HotspotUserService : IHotspotService.Stub() {
         -1
     }
 
+    /**
+     * 查询当前热点连接的客户端数。以 shell 自洽上下文构造 TetheringManager，
+     * 读取 getTetheredClients()。查询失败返回 -1（调用方保守处理，不阻断关闭）。
+     */
+    override fun tetheredClientCount(): Int {
+        return try {
+            HiddenApiBypass.addHiddenApiExemptions("")
+            val attr = Class.forName("android.content.AttributionSource")
+                .getConstructor(Int::class.javaPrimitiveType, String::class.java, String::class.java)
+                .newInstance(2000, "com.android.shell", null)
+            val ctx = FakeContext.create(attr as android.content.AttributionSource)
+            val tmCls = Class.forName("android.net.TetheringManager")
+            val conn = SystemServiceHelper.getSystemService("connectivity")
+            val tm = tmCls.constructors.firstOrNull { cs ->
+                val ps = cs.parameterTypes
+                ps.size == 2 && ps[0] == android.content.Context::class.java && ps[1] == IBinder::class.java
+            }?.newInstance(ctx, conn)
+                ?: return -1.also { dbg("TetheringManager ctor not found") }
+            val m = tmCls.methods.firstOrNull { it.name == "getTetheredClients" }
+                ?: return -1.also { dbg("getTetheredClients not found") }
+            val args = ArrayList<Any?>()
+            for (pt in m.parameterTypes) when {
+                pt == String::class.java -> args.add("com.android.shell")
+                pt.name == "android.content.AttributionSource" -> args.add(attr)
+                else -> { dbg("unsupported getTetheredClients sig: " + m); return -1 }
+            }
+            val list = m.invoke(tm, *args.toTypedArray()) as List<*>
+            dbg("tetheredClients=" + list.size)
+            list.size
+        } catch (t: Throwable) {
+            dbg("tetheredClients error: " + Log.getStackTraceString(t))
+            -1
+        }
+    }
+
+    /**
+     * 查询热点是否已开启（getTetheredIfaces 非空即已开启）。
+     * 用于 App 侧避免对已开启的热点重复下发开启指令（否则系统返回错误 18）。
+     */
+    override fun hotspotEnabled(): Int {
+        return try {
+            HiddenApiBypass.addHiddenApiExemptions("")
+            val attr = Class.forName("android.content.AttributionSource")
+                .getConstructor(Int::class.javaPrimitiveType, String::class.java, String::class.java)
+                .newInstance(2000, "com.android.shell", null)
+            val tm = tetheringManager(attr as android.content.AttributionSource) ?: return -1
+            val m = tm.javaClass.methods.firstOrNull { it.name == "getTetheredIfaces" }
+                ?: return -1.also { dbg("getTetheredIfaces not found") }
+            val args = ArrayList<Any?>()
+            for (pt in m.parameterTypes) when {
+                pt == String::class.java -> args.add("com.android.shell")
+                pt.name == "android.content.AttributionSource" -> args.add(attr)
+                else -> return -1.also { dbg("unsupported getTetheredIfaces sig: " + m) }
+            }
+            val list = m.invoke(tm, *args.toTypedArray()) as? List<*> ?: return -1
+            dbg("tetheredIfaces=" + list.size)
+            if (list.isNotEmpty()) 1 else 0
+        } catch (t: Throwable) {
+            dbg("hotspotEnabled error: " + Log.getStackTraceString(t))
+            -1
+        }
+    }
+
+    private fun tetheringManager(attr: android.content.AttributionSource): Any? {
+        val ctx = FakeContext.create(attr)
+        val tmCls = Class.forName("android.net.TetheringManager")
+        val conn = SystemServiceHelper.getSystemService("connectivity")
+        return tmCls.constructors.firstOrNull { cs ->
+            val ps = cs.parameterTypes
+            ps.size == 2 && ps[0] == android.content.Context::class.java && ps[1] == IBinder::class.java
+        }?.newInstance(ctx, conn) ?: run { dbg("TetheringManager ctor not found"); null }
+    }
+
     private fun svc(name: String, iface: String): Any {
         val binder = requireNotNull(SystemServiceHelper.getSystemService(name)) { "$name unavailable" }
         return Class.forName("$iface\$Stub")
