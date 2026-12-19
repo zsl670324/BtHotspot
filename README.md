@@ -8,12 +8,17 @@
 
 ## 下载安装
 
-- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.8.apk`（约 2.7 MB，Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v1.8.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.8/BtHotspot_v1.8.apk)
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v1.9.apk`（约 2.7 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v1.9.apk](https://github.com/zsl670324/BtHotspot/releases/download/v1.9/BtHotspot_v1.9.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v1.9
+- 修复：蓝牙短时间断开重连（切车 / 信号抖动）时热点有概率不开启
+  - 断开事件先查询设备真实连接状态，迟到的旧事件不再误取消新会话的调度
+  - 断开 5 秒后校验：设备已快速回连但调度缺失时自动恢复（兜底 CONNECTED 广播丢失）
 
 ### v1.8
 - 全新应用图标：蓝色蓝牙信号自适应图标（支持圆角 / 圆形遮罩与单色主题图标层）
