@@ -64,12 +64,12 @@ object HotspotController {
     }
 
     /** 断开目标设备的媒体音频（切回「这部手机」）。仅支持 Shizuku 通道。全程异步，不阻塞调用线程。 */
-    fun disconnectMediaAudio(ctx: Context, mac: String) {
+    fun disconnectMediaAudio(ctx: Context, mac: String, retry: Int = 0) {
         appCtx = ctx.applicationContext
         if (mac.isBlank()) { OpLog.log(ctx, "音频切回本机失败：未选择目标设备"); return }
         if (!shizukuReady()) { OpLog.log(ctx, "音频切回本机失败：Shizuku 未就绪"); return }
         workerHandler.post {
-            val op = prepareDisconnectOp(ctx, mac)
+            val op = prepareDisconnectOp(ctx, mac, retry)
             if (op == null) {
                 OpLog.log(ctx, "音频切回本机失败：无法获取 A2DP 通道"); return@post
             }
@@ -81,7 +81,7 @@ object HotspotController {
     }
 
     /** 在 App 进程内以真实身份拿 A2DP profile binder 并构造设备对象；失败时写入带原因的操作记录 */
-    private fun prepareDisconnectOp(ctx: Context, mac: String): DisconnectOp? {
+    private fun prepareDisconnectOp(ctx: Context, mac: String, retry: Int): DisconnectOp? {
         val th = a2dpThread ?: HandlerThread("a2dp-app").also { it.start(); a2dpThread = it }
         if (a2dpBinder?.isBinderAlive != true) {
             val latch = CountDownLatch(1)
@@ -155,10 +155,10 @@ object HotspotController {
         } catch (t: Throwable) {
             OpLog.log(ctx, "音频切回本机失败：目标设备地址无效"); return null
         }
-        return DisconnectOp(device, binder)
+        return DisconnectOp(device, binder, retry)
     }
 
-    private class DisconnectOp(val device: BluetoothDevice, val a2dpBinder: IBinder)
+    private class DisconnectOp(val device: BluetoothDevice, val a2dpBinder: IBinder, val retry: Int = 0)
 
     private class HotspotOp(val on: Boolean)
 
@@ -289,7 +289,11 @@ object HotspotController {
             }
             is DisconnectOp -> {
                 val code = s.disconnectA2dp(op.device, op.a2dpBinder)
-                OpLog.log(ctx, when (code) {
+                if (code == -5 && op.retry < 2) {
+                    // 蓝牙切换后 A2DP 协商未就绪时 disconnect 返回 false：10 秒后自动重试
+                    OpLog.log(ctx, "音频切回被系统拒绝(-5)，10 秒后重试（第 ${op.retry + 1} 次）")
+                    workerHandler.postDelayed({ disconnectMediaAudio(ctx, Prefs.mac(ctx), op.retry + 1) }, 10_000L)
+                } else OpLog.log(ctx, when (code) {
                     0 -> "媒体音频已断开，播放位置切回本机（Shizuku）"
                     -1 -> "音频切回本机失败：调用异常(-1)，详见 logcat"
                     -2 -> "音频切回本机失败：系统无响应(-2)"

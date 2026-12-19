@@ -8,12 +8,16 @@
 
 ## 下载安装
 
-- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v2.0.apk`（约 2.7 MB，Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v2.0.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.0/BtHotspot_v2.0.apk)
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v2.1.apk`（约 2.7 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v2.1.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.1/BtHotspot_v2.1.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v2.1
+- 修复：蓝牙短时切换多次重连时「音频切回本机」任务重复排队（原来只清除热点任务、未清除音频任务）
+- 音频切回被系统拒绝（-5，多为 A2DP 协商未就绪）时自动重试：10 秒一次、最多 2 次，重试走完整准备流程，binder 失效可自动恢复
 
 ### v2.0
 - **彻底移除断开蓝牙关闭热点功能及相关代码**：断开蓝牙不做任何处理（不取消调度、不关闭热点、不写日志），蓝牙短时间切换导致热点不开启的 BUG 从根源上消除

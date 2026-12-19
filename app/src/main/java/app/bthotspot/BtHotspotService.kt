@@ -28,7 +28,9 @@ class BtHotspotService : Service() {
             // 只监听连接事件。断开蓝牙不做任何处理：不再取消调度、不再关闭热点，
             // 迟到/重发的断开广播不可能影响热点开启（彻底清理自动关闭热点功能）
             if (i.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+            // 蓝牙短时切换会连发多次连接事件：先清掉旧调度再重排，防止音频切回任务重复排队
             handler.removeCallbacks(startTask)
+            handler.removeCallbacks(a2dpTask)
             val a2dp = Prefs.a2dpDelay(c)
             OpLog.log(c, "蓝牙已连接 " + Prefs.name(c) + (if (Prefs.onDelay(c) > 0) "，${Prefs.onDelay(c)} 秒后开启热点" else "，立即开启热点")
                 + (if (a2dp > 0) "；$a2dp 秒后音频切回本机" else ""))
