@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -100,6 +102,15 @@ fun AppTheme(content: @Composable () -> Unit) {
 private fun bonded(c: Context): List<Pair<String, String>> =
     c.getSystemService(BluetoothManager::class.java).adapter?.bondedDevices
         ?.map { (it.name ?: "未知设备") to it.address } ?: emptyList()
+
+/** 反射调用 BluetoothDevice.removeBond() 从系统蓝牙移除配对记录；失败返回 false */
+private fun removeBond(c: Context, addr: String): Boolean = try {
+    val dev = c.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(addr)
+    org.lsposed.hiddenapibypass.HiddenApiBypass.invoke(
+        android.bluetooth.BluetoothDevice::class.java, dev, "removeBond") as? Boolean ?: false
+} catch (_: Throwable) {
+    false
+}
 
 @Composable
 fun Root() {
@@ -392,10 +403,13 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
 
 // ───────────── 页面 2：设置（触发设备 + 延迟） ─────────────
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
     val ctx = LocalContext.current
     var devices by remember { mutableStateOf(bonded(ctx)) }
     var mac by remember { mutableStateOf(Prefs.mac(ctx)) }
+    // 长按设备条目 → 确认后从系统蓝牙取消配对
+    var unpairTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // 10 秒一档，最长 120 秒；加载旧值时也吸附到档位
     var on by remember { mutableFloatStateOf(Prefs.onDelay(ctx).toFloat().snapToStep()) }
     var a2dp by remember { mutableFloatStateOf(Prefs.a2dpDelay(ctx).toFloat().snapToStep()) }
@@ -431,7 +445,10 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 46.dp)
                                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                .clickable { Prefs.setDevice(ctx, a, n); mac = a }
+                                .combinedClickable(
+                                    onClick = { Prefs.setDevice(ctx, a, n); mac = a },
+                                    onLongClick = { unpairTarget = n to a }
+                                )
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -454,6 +471,27 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
                 }
             }
         }
+    }
+
+    // 长按取消配对确认
+    unpairTarget?.let { (n, a) ->
+        AlertDialog(
+            onDismissRequest = { unpairTarget = null },
+            title = { Text("取消配对？") },
+            text = { Text("将从系统蓝牙移除「$n」（$a）的配对记录。若它是当前触发设备，选择将被清空。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    unpairTarget = null
+                    val ok = removeBond(ctx, a)
+                    OpLog.log(ctx, if (ok) "已取消配对 $n（$a）" else "取消配对失败：系统拒绝（$a）")
+                    if (ok) {
+                        if (a == mac) { Prefs.setDevice(ctx, "", ""); mac = "" }
+                        devices = bonded(ctx)
+                    }
+                }) { Text("取消配对", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { unpairTarget = null }) { Text("保留") } }
+        )
     }
 
     Card(backdrop) {

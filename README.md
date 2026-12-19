@@ -8,12 +8,15 @@
 
 ## 下载安装
 
-- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v2.1.apk`（约 2.7 MB，Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v2.1.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.1/BtHotspot_v2.1.apk)
+- **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载 `BtHotspot_v2.2.apk`（约 2.7 MB，Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v2.2.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.2/BtHotspot_v2.2.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v2.2
+- 新增：设置页设备条目**长按取消配对**——从系统蓝牙移除不要的配对记录（如遗忘的 BLE 外设），确认后自动刷新列表并记录操作日志；若删除的是当前触发设备则清空选择
 
 ### v2.1
 - 修复：蓝牙短时切换多次重连时「音频切回本机」任务重复排队（原来只清除热点任务、未清除音频任务）
