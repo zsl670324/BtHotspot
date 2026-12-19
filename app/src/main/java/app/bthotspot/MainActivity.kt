@@ -517,7 +517,7 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("音频自动切回本机", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (a2dp.toInt() == 0) "关" else "${a2dp.toInt()} 秒",
+            Text(if (a2dp.toInt() == 0) "未开启" else "${a2dp.toInt()} 秒",
                 style = MaterialTheme.typography.titleMedium,
                 color = if (a2dp.toInt() == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold)
@@ -531,8 +531,11 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
             valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
             modifier = Modifier.fillMaxWidth()
         )
-        Text("连接后断开媒体音频，播放切回本机（需 Shizuku）",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            if (a2dp.toInt() == 0) "功能未开启：向右拖动滑杆选择延迟档位即可启用"
+            else "连接后 ${a2dp.toInt()} 秒断开媒体音频，播放切回本机（需 Shizuku）；拖回 0 关闭",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
