@@ -9,11 +9,16 @@
 ## 下载安装
 
 - **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载最新 APK（Android 12+ 直接安装）
-- 直链下载：[BtHotspot_v2.5.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.5/BtHotspot_v2.5.apk)
+- 直链下载：[BtHotspot_v2.6.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.6/BtHotspot_v2.6.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v2.6
+- **完善权限申请流程**：启动时按需申请蓝牙与通知权限，权限被拒时给出明确指引并支持一键跳转「应用设置」；缺少必要权限时不再尝试启动前台服务
+- **增强后台保活**：新增「电池不受限制」申请入口与权限状态卡片（设置页常驻）；提高前台通知通道优先级（静音、无角标）、点击通知直达 App；从最近任务划掉或 ROM 清理后台时自动拉回前台服务，并禁止随任务一并停止
+- 排除权限缺失导致 `startForeground` 抛异常的问题
 
 ### v2.5
 - 精简前台服务通知标题为「联想自动化」，避免状态栏显示过长的设备名与功能文字（详细信息保留在通知展开内容中）

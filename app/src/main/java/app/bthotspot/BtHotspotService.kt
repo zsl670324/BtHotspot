@@ -15,14 +15,14 @@ class BtHotspotService : Service() {
         // 服务存活状态实时上报给 UI（前台启动成功 = true）
         val running = MutableStateFlow(false)
         const val ACTION_REFRESH_SHAKE = "app.bthotspot.REFRESH_SHAKE"
-        private const val CHANNEL = "bt_nobadge"
+        private const val CHANNEL = "bt_keepalive"
 
         /** 设置/开关变化后同步服务：需要则拉起，多余则停止，运行中则刷新摇一摇检测配置 */
         fun refresh(ctx: Context) {
             val base = Intent(ctx, BtHotspotService::class.java)
             if (running.value) {
                 ctx.startService(base.setAction(ACTION_REFRESH_SHAKE))
-            } else if (Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) {
+            } else if ((Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) && AppPermissions.serviceReady(ctx)) {
                 ctx.startForegroundService(base.setAction(ACTION_REFRESH_SHAKE))
             } else {
                 ctx.stopService(base)
@@ -86,9 +86,16 @@ class BtHotspotService : Service() {
                 features.joinToString(" · ") + "：" + Prefs.name(this)
             else -> features.joinToString(" · ")
         }
+        val intent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("联想自动化")
             .setContentText(detail)
+            .setContentIntent(intent)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setBadgeIconType(Notification.BADGE_ICON_NONE)
             .setNumber(0)
@@ -97,14 +104,25 @@ class BtHotspotService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!AppPermissions.serviceReady(this)) {
+            OpLog.log(this, "缺少蓝牙或通知权限，未能启动监听服务")
+            stopSelf(); return
+        }
         val nm = getSystemService(NotificationManager::class.java)
-        // 删除旧通道（旧通道开启了角标，会在桌面图标上显示小红点/数字），
-        // 新通道关闭角标，前台服务通知仍正常显示但不产生图标角标
+        // 清理旧通道；新通道保持默认重要性以提高 ROM 保活优先级，静音且关闭桌面角标
         nm.deleteNotificationChannel("bt")
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "监听蓝牙", NotificationManager.IMPORTANCE_LOW).apply {
+        nm.deleteNotificationChannel("bt_nobadge")
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "后台监听", NotificationManager.IMPORTANCE_DEFAULT).apply {
             setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
         })
-        startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        try {
+            startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (t: Throwable) {
+            OpLog.log(this, "前台服务启动失败：" + t.javaClass.simpleName)
+            stopSelf(); return
+        }
         running.value = true
         OpLog.log(this, "监听服务启动")
         registerReceiver(receiver, IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED))
@@ -117,6 +135,14 @@ class BtHotspotService : Service() {
             getSystemService(NotificationManager::class.java).notify(1, buildNotification())
         }
         return START_STICKY
+    }
+
+    /** 从最近任务划掉 / ROM 清理后台时，如果自动化仍开启则立即拉回前台服务 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if ((Prefs.enabled(this) || Prefs.shakeEnabled(this)) && AppPermissions.serviceReady(this)) {
+            startForegroundService(Intent(this, BtHotspotService::class.java))
+        }
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -133,6 +159,7 @@ class BtHotspotService : Service() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (Prefs.enabled(c) || Prefs.shakeEnabled(c)) c.startForegroundService(Intent(c, BtHotspotService::class.java))
+        if ((Prefs.enabled(c) || Prefs.shakeEnabled(c)) && AppPermissions.serviceReady(c))
+            c.startForegroundService(Intent(c, BtHotspotService::class.java))
     }
 }

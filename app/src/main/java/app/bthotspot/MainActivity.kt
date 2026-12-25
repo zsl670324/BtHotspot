@@ -200,6 +200,27 @@ private fun StatusDot(color: Color) {
     Box(Modifier.size(DotSize).clip(androidx.compose.foundation.shape.CircleShape).background(color))
 }
 
+@Composable
+private fun PermissionLine(label: String, ok: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+        StatusDot(if (ok) okColor() else warnColor())
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$label：${if (ok) "已就绪" else "未授予"}",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (ok) okColor() else warnColor()
+        )
+    }
+}
+
+/** 权限与后台保活状态行（设置页常驻） */
+@Composable
+private fun PermissionStatusLines(ctx: Context) {
+    PermissionLine("蓝牙权限", AppPermissions.bluetooth(ctx))
+    PermissionLine("通知权限", AppPermissions.notification(ctx))
+    PermissionLine("电池不受限制", AppPermissions.batteryExempt(ctx))
+}
+
 /** 统一高度、轻量化的玻璃按钮 */
 @Composable
 private fun ActionButton(text: String, backdrop: PrismalBackdrop, modifier: Modifier = Modifier,
@@ -226,15 +247,21 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
     val logs = remember(tick) { OpLog.read(ctx) }
     val listState = rememberLazyListState()
 
-    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    var denyTip by remember { mutableStateOf(false) }
+    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val ok = AppPermissions.serviceReady(ctx)
+        denyTip = !ok
+        OpLog.log(ctx, if (ok) "必要权限已授予" else "权限未完全授予：蓝牙/通知权限被拒绝")
+        tick++    // 立即刷新权限卡片与服务状态
+    }
     LaunchedEffect(Unit) {
-        perms.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS))
+        if (!AppPermissions.serviceReady(ctx)) perms.launch(AppPermissions.RUNTIME)
     }
     // 服务存活状态实时监控
     val svcRunning by BtHotspotService.running.collectAsStateWithLifecycle()
     // 自愈：蓝牙监听或摇一摇仍开启但服务已死（如覆盖安装、进程被杀）时自动重启
     LaunchedEffect(svcRunning, tick) {
-        if ((Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) && !svcRunning) {
+        if ((Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) && !svcRunning && AppPermissions.serviceReady(ctx)) {
             ctx.startForegroundService(Intent(ctx, BtHotspotService::class.java))
         }
     }
@@ -257,6 +284,11 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
                 selected = { running },
                 onSelect = { want ->
                     if (want && Prefs.mac(ctx).isBlank()) return@PrismalGlassToggle
+                    if (want && !AppPermissions.serviceReady(ctx)) {
+                        denyTip = true
+                        perms.launch(AppPermissions.RUNTIME)
+                        return@PrismalGlassToggle
+                    }
                     Prefs.setEnabled(ctx, want)
                     if (want) ctx.startForegroundService(Intent(ctx, BtHotspotService::class.java))
                     else BtHotspotService.refresh(ctx)   // 摇一摇仍开启时保持服务存活
@@ -277,6 +309,33 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
                 if (svcRunning) "服务运行中 · " + active.joinToString(" · ") else "服务未运行",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (svcRunning) okColor() else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    // ── 权限 / 后台保活提醒：仅存在缺失时出现，全部就绪后自动收起 ──
+    if (!AppPermissions.serviceReady(ctx) || !AppPermissions.batteryExempt(ctx)) {
+        Card(backdrop, tint = warnColor()) {
+            Text("权限与后台保活", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, color = warnColor())
+            PermissionStatusLines(ctx)
+            if (denyTip) Text(
+                "权限被永久拒绝时，请点「应用设置」手动开启蓝牙与通知权限",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(BtnGap)) {
+                ActionButton("申请权限", backdrop, Modifier.weight(1f)) { perms.launch(AppPermissions.RUNTIME) }
+                ActionButton(
+                    if (AppPermissions.batteryExempt(ctx)) "应用设置" else "电池免限制",
+                    backdrop, Modifier.weight(1f)
+                ) {
+                    if (AppPermissions.batteryExempt(ctx)) AppPermissions.openAppSettings(ctx)
+                    else AppPermissions.requestBatteryExempt(ctx)
+                }
+            }
+            Text(
+                "联想 / Moto 清理后台会连带杀掉前台服务：请允许电池不受限制，并在应用信息中开启后台运行与自启动",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -420,6 +479,8 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
     var a2dp by remember { mutableFloatStateOf(Prefs.a2dpDelay(ctx).toFloat().snapToStep()) }
     var shakeOn by remember { mutableStateOf(Prefs.shakeEnabled(ctx)) }
     var sensitivity by remember { mutableFloatStateOf(Prefs.shakeSensitivity(ctx).toFloat()) }
+    var tick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }  // 从权限/电池设置返回后刷新状态
     // 新增设置后内容可能超出一屏，整页可滚动；设备列表仍在卡片内独立滚动
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -601,6 +662,27 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+
+        // ── 权限与后台保活：常驻入口，方便排查 ROM 清理后台 ──
+        Card(backdrop) {
+            Text("权限与后台保活", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            key(tick) { PermissionStatusLines(ctx) }
+            Row(horizontalArrangement = Arrangement.spacedBy(BtnGap)) {
+                ActionButton(
+                    if (AppPermissions.batteryExempt(ctx)) "电池设置" else "电池免限制",
+                    backdrop, Modifier.weight(1f)
+                ) {
+                    if (AppPermissions.batteryExempt(ctx)) AppPermissions.openBatterySettings(ctx)
+                    else AppPermissions.requestBatteryExempt(ctx)
+                }
+                ActionButton("应用设置", backdrop, Modifier.weight(1f)) { AppPermissions.openAppSettings(ctx) }
+            }
+            Text(
+                "若清理后台后服务被杀：允许电池不受限制，并在应用信息 → 电池 / 后台管理中关闭限制、允许自启动",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
