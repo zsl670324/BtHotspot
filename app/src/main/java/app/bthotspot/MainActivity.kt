@@ -785,7 +785,12 @@ private suspend fun checkUpdate(): String = kotlinx.coroutines.withContext(kotli
         conn.disconnect()
         val obj = org.json.JSONObject(body)
         val tag = obj.optString("tag_name", "").removePrefix("v")
-        val notes = obj.optString("body", "").take(160)
+        val notes = obj.optString("body", "")
+            .lineSequence()
+            .map { it.trim().removePrefix("## ").removePrefix("- ").removePrefix("* ") }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+            .take(160)
         if (tag.isEmpty()) return@withContext "未获取到版本信息，请稍后重试"
         if (compareVersion(tag, BuildConfig.VERSION_NAME) > 0) {
             "发现新版本 v$tag！请到 GitHub Releases 页面下载安装" +
