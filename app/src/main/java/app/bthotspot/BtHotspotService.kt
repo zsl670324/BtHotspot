@@ -14,11 +14,26 @@ class BtHotspotService : Service() {
     companion object {
         // 服务存活状态实时上报给 UI（前台启动成功 = true）
         val running = MutableStateFlow(false)
+        const val ACTION_REFRESH_SHAKE = "app.bthotspot.REFRESH_SHAKE"
+        private const val CHANNEL = "bt_nobadge"
+
+        /** 设置/开关变化后同步服务：需要则拉起，多余则停止，运行中则刷新摇一摇检测配置 */
+        fun refresh(ctx: Context) {
+            val base = Intent(ctx, BtHotspotService::class.java)
+            if (running.value) {
+                ctx.startService(base.setAction(ACTION_REFRESH_SHAKE))
+            } else if (Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) {
+                ctx.startForegroundService(base.setAction(ACTION_REFRESH_SHAKE))
+            } else {
+                ctx.stopService(base)
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val startTask = Runnable { HotspotController.set(this, true) }
     private val a2dpTask = Runnable { HotspotController.disconnectMediaAudio(this, Prefs.mac(this)) }
+    private var shakeDetector: ShakeDetector? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -39,25 +54,71 @@ class BtHotspotService : Service() {
         }
     }
 
+    /** 按当前配置启停/重建摇一摇检测（灵敏度变化即时生效） */
+    private fun applyShake() {
+        shakeDetector?.stop()
+        shakeDetector = null
+        if (!Prefs.shakeEnabled(this)) return
+        shakeDetector = ShakeDetector(this) {
+            // 确保切换回主线程，再取消尚未执行的蓝牙开启/音频调度，避免热点被重新打开
+            handler.post {
+                if (!Prefs.shakeEnabled(this)) return@post
+                handler.removeCallbacks(startTask)
+                handler.removeCallbacks(a2dpTask)
+                if (HotspotController.isHotspotOn(this)) {
+                    OpLog.log(this, "摇一摇触发：关闭热点")
+                    HotspotController.set(this, false)
+                } else {
+                    OpLog.log(this, "摇一摇触发：热点已是关闭状态，跳过")
+                }
+            }
+        }.also { it.start() }
+    }
+
+    /** 前台通知随当前启用的自动化能力动态展示（不显示桌面图标角标） */
+    private fun buildNotification(): Notification {
+        val parts = mutableListOf<String>()
+        if (Prefs.enabled(this)) parts += "蓝牙：" + (Prefs.name(this).ifBlank { "未选设备" })
+        if (Prefs.shakeEnabled(this)) parts += "摇一摇关热点"
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle(if (parts.isEmpty()) "自动化监听" else parts.joinToString(" · "))
+            .setContentText("自动化任务运行中")
+            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setBadgeIconType(Notification.BADGE_ICON_NONE)
+            .setNumber(0)
+            .setOngoing(true).build()
+    }
+
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("bt", "监听蓝牙", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "bt")
-            .setContentTitle("正在监听蓝牙：" + Prefs.name(this))
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setOngoing(true).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        // 删除旧通道（旧通道开启了角标，会在桌面图标上显示小红点/数字），
+        // 新通道关闭角标，前台服务通知仍正常显示但不产生图标角标
+        nm.deleteNotificationChannel("bt")
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "监听蓝牙", NotificationManager.IMPORTANCE_LOW).apply {
+            setShowBadge(false)
+        })
+        startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         running.value = true
         OpLog.log(this, "监听服务启动")
         registerReceiver(receiver, IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED))
+        applyShake()
     }
 
-    override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
+    override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        if (i?.action == ACTION_REFRESH_SHAKE) {
+            applyShake()
+            getSystemService(NotificationManager::class.java).notify(1, buildNotification())
+        }
+        return START_STICKY
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
     override fun onDestroy() {
         OpLog.log(this, "监听服务停止")
         running.value = false
+        shakeDetector?.stop()
+        shakeDetector = null
         unregisterReceiver(receiver)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -66,6 +127,6 @@ class BtHotspotService : Service() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (Prefs.enabled(c)) c.startForegroundService(Intent(c, BtHotspotService::class.java))
+        if (Prefs.enabled(c) || Prefs.shakeEnabled(c)) c.startForegroundService(Intent(c, BtHotspotService::class.java))
     }
 }

@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">自动化</string>
-    <string name="a11y_desc">仅用于在蓝牙连接或断开时，自动展开快捷设置并点击「热点」磁贴来开关热点。不会读取或上传任何屏幕内容。</string>
+    <string name="app_name">联想自动化</string>
+    <string name="a11y_desc">仅用于在蓝牙连接或摇一摇触发时，自动展开快捷设置并点击「热点」磁贴来开关热点。不会读取或上传任何屏幕内容。</string>
 </resources>

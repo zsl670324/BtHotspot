@@ -50,6 +50,13 @@ object HotspotController {
 
     fun ready(ctx: Context) = if (Prefs.backend(ctx) == 1) a11yReady() else shizukuReady()
 
+    /** 查询热点是否已开启；状态未知（服务未连接或查询失败）时返回 true，由调用方保守执行关闭 */
+    fun isHotspotOn(ctx: Context): Boolean {
+        val s = svc
+        if (Prefs.backend(ctx) != 0 || s == null || !s.asBinder().pingBinder()) return true
+        return try { s.hotspotEnabled() != 0 } catch (_: Throwable) { true }
+    }
+
     fun set(ctx: Context, on: Boolean) {
         appCtx = ctx.applicationContext
         if (Prefs.backend(ctx) == 1) {
@@ -271,9 +278,14 @@ object HotspotController {
         val ctx = appCtx ?: return
         when (op) {
             is HotspotOp -> {
-                // 已开启时不再重复下发开启指令，避免系统返回错误 18
-                if (op.on && s.hotspotEnabled() == 1) {
+                // 已开启时不再重复下发开启指令，避免系统返回错误 18；已关闭时同样跳过重复关闭
+                val state = s.hotspotEnabled()
+                if (op.on && state == 1) {
                     OpLog.log(ctx, "热点已处于开启状态，无需重复开启")
+                    return
+                }
+                if (!op.on && state == 0) {
+                    OpLog.log(ctx, "热点已处于关闭状态，无需重复关闭")
                     return
                 }
                 val code = s.setHotspot(op.on)

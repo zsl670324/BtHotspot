@@ -18,4 +18,8 @@ object Prefs {
     fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
     fun a2dpDelay(c: Context) = sp(c).getInt("a2dpDelay", 0)          // 秒，0 = 关闭
     fun setA2dpDelay(c: Context, v: Int) = sp(c).edit().putInt("a2dpDelay", v).apply()
+    fun shakeEnabled(c: Context) = sp(c).getBoolean("shakeEnabled", false)
+    fun setShakeEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("shakeEnabled", v).apply()
+    fun shakeSensitivity(c: Context) = sp(c).getInt("shakeSensitivity", 3)   // 1–5 档，3 = 标准
+    fun setShakeSensitivity(c: Context, v: Int) = sp(c).edit().putInt("shakeSensitivity", v).apply()
 }

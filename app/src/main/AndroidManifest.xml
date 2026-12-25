@@ -30,7 +30,7 @@
         <service
             android:name=".HotspotA11yService"
             android:exported="true"
-            android:label="蓝牙热点（点击磁贴）"
+            android:label="联想自动化（点击磁贴）"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

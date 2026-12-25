@@ -232,9 +232,9 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
     }
     // 服务存活状态实时监控
     val svcRunning by BtHotspotService.running.collectAsStateWithLifecycle()
-    // 自愈：开关仍为开但服务已死（如覆盖安装、进程被杀）时自动重启
+    // 自愈：蓝牙监听或摇一摇仍开启但服务已死（如覆盖安装、进程被杀）时自动重启
     LaunchedEffect(svcRunning, tick) {
-        if (Prefs.enabled(ctx) && !svcRunning) {
+        if ((Prefs.enabled(ctx) || Prefs.shakeEnabled(ctx)) && !svcRunning) {
             ctx.startForegroundService(Intent(ctx, BtHotspotService::class.java))
         }
     }
@@ -257,9 +257,10 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
                 selected = { running },
                 onSelect = { want ->
                     if (want && Prefs.mac(ctx).isBlank()) return@PrismalGlassToggle
-                    val i = Intent(ctx, BtHotspotService::class.java)
-                    if (want) ctx.startForegroundService(i) else ctx.stopService(i)
-                    Prefs.setEnabled(ctx, want); running = want
+                    Prefs.setEnabled(ctx, want)
+                    if (want) ctx.startForegroundService(Intent(ctx, BtHotspotService::class.java))
+                    else BtHotspotService.refresh(ctx)   // 摇一摇仍开启时保持服务存活
+                    running = want
                     OpLog.log(ctx, if (want) "开启自动监听" else "关闭自动监听")
                 },
                 backdrop = backdrop
@@ -268,8 +269,12 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
             StatusDot(if (svcRunning) okColor() else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             Spacer(Modifier.width(6.dp))
+            val active = listOfNotNull(
+                if (Prefs.enabled(ctx)) "蓝牙监听" else null,
+                if (Prefs.shakeEnabled(ctx)) "摇一摇关热点" else null
+            )
             Text(
-                if (svcRunning) "服务运行中 · 蓝牙监听已生效" else "服务未运行",
+                if (svcRunning) "服务运行中 · " + active.joinToString(" · ") else "服务未运行",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (svcRunning) okColor() else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -401,7 +406,7 @@ private fun ColumnScope.HomePage(backdrop: PrismalBackdrop) {
     }
 }
 
-// ───────────── 页面 2：设置（触发设备 + 延迟） ─────────────
+// ───────────── 页面 2：设置（触发设备 + 延迟 + 摇一摇） ─────────────
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
@@ -413,129 +418,190 @@ private fun ColumnScope.SettingsPage(backdrop: PrismalBackdrop) {
     // 10 秒一档，最长 120 秒；加载旧值时也吸附到档位
     var on by remember { mutableFloatStateOf(Prefs.onDelay(ctx).toFloat().snapToStep()) }
     var a2dp by remember { mutableFloatStateOf(Prefs.a2dpDelay(ctx).toFloat().snapToStep()) }
-    Title("设置", "触发设备与延迟参数")
-
-    // 设备卡高度随设备数量自适应：内容少时收缩，多时限制最大高度并在框内滚动
-    PrismalGlassSurface(
-        backdrop = backdrop,
-        shape = { PrismalRoundedRectangle(CardRadius) },
-        tint = Color.Unspecified,
-        tintAlpha = 0.22f,
-        blurRadius = 8.dp,
-        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 316.dp)
+    var shakeOn by remember { mutableStateOf(Prefs.shakeEnabled(ctx)) }
+    var sensitivity by remember { mutableFloatStateOf(Prefs.shakeSensitivity(ctx).toFloat()) }
+    // 新增设置后内容可能超出一屏，整页可滚动；设备列表仍在卡片内独立滚动
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(CardGap)
     ) {
-        Column(Modifier.fillMaxWidth().padding(CardPadding)) {
-            Text("触发设备", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                if (mac.isBlank()) "从已配对设备中选择一个" else "当前目标：" + Prefs.name(ctx),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            if (devices.isEmpty()) {
-                Text("没有已配对设备，或尚未授予蓝牙权限",
+        Title("设置", "触发设备、延迟与摇一摇")
+
+        // 设备卡高度随设备数量自适应：内容少时收缩，多时限制最大高度并在框内滚动
+        PrismalGlassSurface(
+            backdrop = backdrop,
+            shape = { PrismalRoundedRectangle(CardRadius) },
+            tint = Color.Unspecified,
+            tintAlpha = 0.22f,
+            blurRadius = 8.dp,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 316.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(CardPadding)) {
+                Text("触发设备", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (mac.isBlank()) "从已配对设备中选择一个" else "当前目标：" + Prefs.name(ctx),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 10.dp))
-            } else {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 232.dp)
-                        .verticalScroll(rememberScrollState()).padding(top = 4.dp)
-                ) {
-                    devices.forEach { (n, a) ->
-                        val sel = a == mac
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                                .combinedClickable(
-                                    onClick = { Prefs.setDevice(ctx, a, n); mac = a },
-                                    onLongClick = { unpairTarget = n to a }
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                if (devices.isEmpty()) {
+                    Text("没有已配对设备，或尚未授予蓝牙权限",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 10.dp))
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 232.dp)
+                            .verticalScroll(rememberScrollState()).padding(top = 4.dp)
+                    ) {
+                        devices.forEach { (n, a) ->
+                            val sel = a == mac
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                    .combinedClickable(
+                                        onClick = { Prefs.setDevice(ctx, a, n); mac = a },
+                                        onLongClick = { unpairTarget = n to a }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                    Text(
+                                        n, style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(a, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                if (sel) Icon(
+                                    Icons.Filled.Check, contentDescription = "已选中",
+                                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
                                 )
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                                Text(
-                                    n, style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(a, style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
-                            if (sel) Icon(
-                                Icons.Filled.Check, contentDescription = "已选中",
-                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)
-                            )
                         }
                     }
                 }
             }
         }
-    }
 
-    // 长按取消配对确认
-    unpairTarget?.let { (n, a) ->
-        AlertDialog(
-            onDismissRequest = { unpairTarget = null },
-            title = { Text("取消配对？") },
-            text = { Text("将从系统蓝牙移除「$n」（$a）的配对记录。若它是当前触发设备，选择将被清空。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    unpairTarget = null
-                    val ok = removeBond(ctx, a)
-                    OpLog.log(ctx, if (ok) "已取消配对 $n（$a）" else "取消配对失败：系统拒绝（$a）")
-                    if (ok) {
-                        if (a == mac) { Prefs.setDevice(ctx, "", ""); mac = "" }
-                        devices = bonded(ctx)
-                    }
-                }) { Text("取消配对", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { unpairTarget = null }) { Text("保留") } }
-        )
-    }
+        // 长按取消配对确认
+        unpairTarget?.let { (n, a) ->
+            AlertDialog(
+                onDismissRequest = { unpairTarget = null },
+                title = { Text("取消配对？") },
+                text = { Text("将从系统蓝牙移除「$n」（$a）的配对记录。若它是当前触发设备，选择将被清空。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        unpairTarget = null
+                        val ok = removeBond(ctx, a)
+                        OpLog.log(ctx, if (ok) "已取消配对 $n（$a）" else "取消配对失败：系统拒绝（$a）")
+                        if (ok) {
+                            if (a == mac) { Prefs.setDevice(ctx, "", ""); mac = "" }
+                            devices = bonded(ctx)
+                        }
+                    }) { Text("取消配对", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { unpairTarget = null }) { Text("保留") } }
+            )
+        }
 
-    Card(backdrop) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("连接后延迟开启", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("${on.toInt()} 秒", style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        Card(backdrop) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("连接后延迟开启", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("${on.toInt()} 秒", style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            }
+            PrismalGlassSlider(
+                value = { on },
+                onValueChange = { v ->
+                    val s = v.snapToStep()
+                    on = s; Prefs.setOnDelay(ctx, s.toInt())
+                },
+                valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("蓝牙连接后延迟多久开启热点（0 = 立即）",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        PrismalGlassSlider(
-            value = { on },
-            onValueChange = { v ->
-                val s = v.snapToStep()
-                on = s; Prefs.setOnDelay(ctx, s.toInt())
-            },
-            valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text("蓝牙连接后延迟多久开启热点（0 = 立即）",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Card(backdrop) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("音频自动切回本机", style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (a2dp.toInt() == 0) "未开启" else "${a2dp.toInt()} 秒",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (a2dp.toInt() == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold)
+        Card(backdrop) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("音频自动切回本机", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(if (a2dp.toInt() == 0) "未开启" else "${a2dp.toInt()} 秒",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (a2dp.toInt() == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold)
+            }
+            PrismalGlassSlider(
+                value = { a2dp },
+                onValueChange = { v ->
+                    val s = v.snapToStep()
+                    a2dp = s; Prefs.setA2dpDelay(ctx, s.toInt())
+                },
+                valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                if (a2dp.toInt() == 0) "功能未开启：向右拖动滑杆选择延迟档位即可启用"
+                else "连接后 ${a2dp.toInt()} 秒断开媒体音频，播放切回本机（需 Shizuku）；拖回 0 关闭",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        PrismalGlassSlider(
-            value = { a2dp },
-            onValueChange = { v ->
-                val s = v.snapToStep()
-                a2dp = s; Prefs.setA2dpDelay(ctx, s.toInt())
-            },
-            valueRange = 0f..120f, visibilityThreshold = 1f, backdrop = backdrop,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            if (a2dp.toInt() == 0) "功能未开启：向右拖动滑杆选择延迟档位即可启用"
-            else "连接后 ${a2dp.toInt()} 秒断开媒体音频，播放切回本机（需 Shizuku）；拖回 0 关闭",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+
+        // ── 摇一摇关闭热点：开关 + 1–5 档灵敏度（即时生效，锁屏可用） ──
+        Card(backdrop) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("摇一摇关闭热点", style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (shakeOn) "摇晃手机即可关闭热点，锁屏/口袋中可用"
+                        else "未开启：打开后摇晃手机关闭热点",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                PrismalGlassToggle(
+                    selected = { shakeOn },
+                    onSelect = { want ->
+                        shakeOn = want
+                        Prefs.setShakeEnabled(ctx, want)
+                        BtHotspotService.refresh(ctx)
+                        OpLog.log(ctx, if (want)
+                            "开启摇一摇关闭热点（${ShakeDetector.level(sensitivity.toInt()).label}）"
+                        else "关闭摇一摇关闭热点")
+                    },
+                    backdrop = backdrop
+                )
+            }
+            if (shakeOn) {
+                val lv = ShakeDetector.level(sensitivity.toInt())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("摇一摇灵敏度", style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${sensitivity.toInt()} · ${lv.label}", style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                }
+                PrismalGlassSlider(
+                    value = { sensitivity },
+                    onValueChange = { v ->
+                        val s = v.roundToInt().coerceIn(1, 5).toFloat()
+                        sensitivity = s
+                        Prefs.setShakeSensitivity(ctx, s.toInt())
+                        BtHotspotService.refresh(ctx)
+                    },
+                    valueRange = 1f..5f, visibilityThreshold = 1f, backdrop = backdrop,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "1 档最迟钝、5 档最灵敏；走路或拿取手机误触发时请调低",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -548,7 +614,7 @@ private fun Float.snapToStep(): Float =
 private fun AboutPage(backdrop: PrismalBackdrop) {
     val ctx = LocalContext.current
     val warn = MaterialTheme.colorScheme.error
-    Title("关于", "蓝牙热点自动化工具 · © 2026 迷失的小狼")
+    Title("关于", "联想自动化 · 蓝牙热点自动化工具 · © 2026 迷失的小狼")
 
     var updateMsg by remember { mutableStateOf("") }        // 检查更新结果提示
     var checking by remember { mutableStateOf(false) }
@@ -566,12 +632,12 @@ private fun AboutPage(backdrop: PrismalBackdrop) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("自动化任务", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("联想自动化", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("版本 " + BuildConfig.VERSION_NAME + "（" + BuildConfig.VERSION_CODE + "）",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text("蓝牙连接指定设备后自动开启 Wi-Fi 热点，锁屏可用；可选择性把媒体音频切回本机。",
+        Text("蓝牙连接指定设备后自动开启 Wi-Fi 热点，锁屏可用；支持摇一摇关闭热点与媒体音频切回本机。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp))
         if (updateMsg.isNotEmpty()) {
