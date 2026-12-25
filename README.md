@@ -9,10 +9,14 @@
 ## 下载安装
 
 - **最新正式版**：前往 [Releases](https://github.com/zsl670324/BtHotspot/releases/latest) 下载最新 APK（Android 12+ 直接安装）
+- 直链下载：[BtHotspot_v2.5.apk](https://github.com/zsl670324/BtHotspot/releases/download/v2.5/BtHotspot_v2.5.apk)
 - 推荐先安装并启动 [Shizuku](https://shizuku.rikka.app/zh/)（USB 或无线调试启动一次即可长期生效）
 - 也可从源码自行构建，见下文「构建」
 
 ## 更新日志
+
+### v2.5
+- 精简前台服务通知标题为「联想自动化」，避免状态栏显示过长的设备名与功能文字（详细信息保留在通知展开内容中）
 
 ### v2.4
 - 更名「联想自动化」并替换为联想齿轮图标

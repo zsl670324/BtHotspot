@@ -75,14 +75,20 @@ class BtHotspotService : Service() {
         }.also { it.start() }
     }
 
-    /** 前台通知随当前启用的自动化能力动态展示（不显示桌面图标角标） */
+    /** 前台通知：标题固定精简（状态栏不冗长），详情放在展开内容里；不显示桌面图标角标 */
     private fun buildNotification(): Notification {
-        val parts = mutableListOf<String>()
-        if (Prefs.enabled(this)) parts += "蓝牙：" + (Prefs.name(this).ifBlank { "未选设备" })
-        if (Prefs.shakeEnabled(this)) parts += "摇一摇关热点"
+        val features = mutableListOf<String>()
+        if (Prefs.enabled(this)) features += "蓝牙监听"
+        if (Prefs.shakeEnabled(this)) features += "摇一摇"
+        val detail = when {
+            features.isEmpty() -> "服务运行中"
+            Prefs.enabled(this) && Prefs.name(this).isNotBlank() ->
+                features.joinToString(" · ") + "：" + Prefs.name(this)
+            else -> features.joinToString(" · ")
+        }
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle(if (parts.isEmpty()) "自动化监听" else parts.joinToString(" · "))
-            .setContentText("自动化任务运行中")
+            .setContentTitle("联想自动化")
+            .setContentText(detail)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setBadgeIconType(Notification.BADGE_ICON_NONE)
             .setNumber(0)
