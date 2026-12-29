@@ -1,0 +1,50 @@
+name: Build Signed APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Decode keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STOREPASSWORD: ${{ secrets.KEYSTORE_STOREPASSWORD }}
+          KEYSTORE_KEYALIAS: ${{ secrets.KEYSTORE_KEYALIAS }}
+          KEYSTORE_KEYPASSWORD: ${{ secrets.KEYSTORE_KEYPASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64"
+          mkdir -p keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > keystore/bthotspot-release.jks
+          cat > keystore/keystore.properties <<EOF
+          storePassword=$KEYSTORE_STOREPASSWORD
+          keyAlias=$KEYSTORE_KEYALIAS
+          keyPassword=$KEYSTORE_KEYPASSWORD
+          EOF
+          ls -l keystore/
+      - name: Build signed release APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+      - name: Verify signature
+        run: |
+          set -euo pipefail
+          APK="$(find app/build/outputs/apk/release -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          test -n "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "$APK" | head -5
+          mkdir -p dist && cp "$APK" dist/bthotspot-signed.apk && ls -lh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bthotspot-signed-apk
+          path: dist/*
