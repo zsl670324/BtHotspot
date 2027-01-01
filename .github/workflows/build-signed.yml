@@ -1,6 +1,8 @@
 name: Build Signed APK
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,3 +50,8 @@ jobs:
         with:
           name: bthotspot-signed-apk
           path: dist/*
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v2.7 dist/bthotspot-signed.apk --title "联想自动化 v2.7" --notes "新增限制：蓝牙连接开启热点后的5分钟内，摇一摇关闭热点不生效，防上车走动误关" --latest
